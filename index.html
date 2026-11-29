@@ -484,7 +484,7 @@ const now0 = new Date();
 let Y = now0.getFullYear(), Mo = now0.getMonth();
 let LOAD = CONFIG_OK ? 'loading' : 'config', LOAD_ERR = '';
 let RATE = 220, TAX = 0.87, CUR = 'RUB', PAY = null; /* set from payDays on load */
-let workData = {}, workSettings = {}, holidayAdj = {}, overtimeRate = {};
+let workData = {}, workSettings = {}, holidayAdj = {}, overtimeRate = {}, overtimeInGoal = {};
 let scheduleHours = {weekdayFrom:'06:00', weekdayTo:'21:00', weekendFrom:'09:00', weekendTo:'18:00'}, dayHours = {};
 let workEditUnlocked = {}, breakDay = 'weekday';
 let dayDraft = null, confirmState = null, ddOpen = null;
@@ -493,12 +493,13 @@ let dayDraft = null, confirmState = null, ddOpen = null;
 const PERSIST = {
   payRate:()=>RATE, payTax:()=>TAX, workData:()=>workData, workSettings:()=>workSettings,
   holidayAdj:()=>holidayAdj, scheduleHours:()=>scheduleHours, dayHours:()=>dayHours,
-  overtimeRate:()=>overtimeRate, lang:()=>LANG, currency:()=>CUR, payDays:()=>PAY,
+  overtimeRate:()=>overtimeRate, overtimeInGoal:()=>overtimeInGoal, lang:()=>LANG, currency:()=>CUR, payDays:()=>PAY,
 };
 const KEYS = Object.keys(PERSIST);
 
 /* ══════════════ SAVING ══════════════ */
 const saveTimers = {}, failedKeys = new Set();
+const savingKeys = new Set(), queuedKeys = new Set();
 let inFlight = 0, lastErrToast = 0;
 function save(key){ clearTimeout(saveTimers[key]); delete saveTimers[key]; push(key); }
 function saveLater(key, ms){
@@ -508,6 +509,12 @@ function saveLater(key, ms){
 }
 async function push(key, keepalive){
   const url = SUPABASE_URL;
+  const writeKey = JSON.stringify([url, key]);
+  if (savingKeys.has(writeKey)){
+    queuedKeys.add(writeKey);
+    return;
+  }
+  savingKeys.add(writeKey);
   inFlight++; syncUI();
   try {
     await sSet(key, PERSIST[key](), keepalive);
@@ -516,7 +523,15 @@ async function push(key, keepalive){
     failedKeys.add(key);
     if (Date.now()-lastErrToast > 15000){ lastErrToast = Date.now(); toast(t('toast_save_err'), 'err'); }
     if (!keepalive && url===SUPABASE_URL) saveTimers[key] = setTimeout(()=>{ delete saveTimers[key]; push(key); }, 5000);
-  } finally { inFlight--; syncUI(); }
+  } finally {
+    savingKeys.delete(writeKey);
+    inFlight--;
+    if (queuedKeys.delete(writeKey) && url===SUPABASE_URL){
+      clearTimeout(saveTimers[key]); delete saveTimers[key];
+      push(key, keepalive);
+    }
+    syncUI();
+  }
 }
 function syncUI(){
   const el = document.getElementById('sync'); if (!el) return;
@@ -781,10 +796,9 @@ function computeHoursStatusFor(y,mo){
   let actual=0;
   for(let dd=1; dd<=d; dd++){
     const dk=keyFor(y,mo,dd);
-    /* Extra shifts are worked on top of the monthly goal. */
-    if (overtimeRate[dk]) continue;
-    actual += parseTime(workData[dk]);
-    if (holidayAdj[dk]) target += holidayHourAdj(holidayAdj[dk]);
+    const extra = !!overtimeRate[dk];
+    if (!extra || overtimeInGoal[dk] === true) actual += parseTime(workData[dk]);
+    if (!extra) target += holidayHourAdj(holidayAdj[dk]);
   }
   return {target, actual, remaining: target-actual};
 }
@@ -951,6 +965,7 @@ async function init(){
   scheduleHours = raw.scheduleHours || scheduleHours;
   dayHours = raw.dayHours || {};
   overtimeRate = raw.overtimeRate || {};
+  overtimeInGoal = raw.overtimeInGoal || {};
 
   LOAD='ok'; render();
 }
@@ -1096,7 +1111,10 @@ function renderWork(){
     const marks = (adj ? '<i style="background:'+(adj.type==='holiday'?'var(--red)':'var(--amber)')+'"></i>' : '')+(ot ? '<i style="background:var(--purple)"></i>' : '')+(pm!==undefined ? '<i style="background:var(--green)"></i>' : '');
     const tips = [time ? hrsFmt(parseTime(time)) : resolvedHoursForDay(Y,Mo,n)];
     if (adj) tips.push(adj.type==='holiday' ? t('tip_holiday') : t('tip_short', hrsFmt(Number(adj.hours)||0)));
-    if (ot) tips.push(t('tip_extra', moneyExact(Number(ot))+'/'+t('h_unit')));
+    if (ot){
+      tips.push(t('tip_extra', moneyExact(Number(ot))+'/'+t('h_unit')));
+      tips.push(t(overtimeInGoal[dk] === true ? 'tip_in_goal' : 'tip_outside_goal'));
+    }
     if (pm!==undefined) tips.push(t('tip_payday', money(pm)));
     return '<div class="'+cls+'"'+(canEdit?' onclick="openDay('+n+')"':'')+' title="'+esc(tips.join(' · '))+'">'+
       '<span class="n">'+n+'</span>'+(marks?'<span class="mks">'+marks+'</span>':'')+
@@ -1154,6 +1172,7 @@ function openDay(n){
     type: adj ? (adj.type==='holiday' ? 'holiday' : 'short') : 'regular',
     short: adj && adj.type==='shortened' ? String(adj.hours) : '',
     extra: !!overtimeRate[k], rate: overtimeRate[k] ? String(overtimeRate[k]) : '',
+    inGoal: !!overtimeRate[k] && overtimeInGoal[k] === true,
     err: ''
   };
   renderModal(true);
@@ -1177,8 +1196,10 @@ function renderDaySheet(){
       (perShift>0 ? '<div class="quick"><button class="chip" onclick="fillShift('+perShift+')">'+ICONS.clock+t('de_fill', hrsFmt(perShift))+'</button></div>' : '')+
       '<div class="sep"></div>'+
       '<div class="toggle-row"><div><div class="lbl">'+t('de_extra')+'</div><div class="note">'+t('de_extra_note')+'</div></div>'+
-        '<button class="switch'+(dd.extra?' on':'')+'" role="switch" aria-checked="'+dd.extra+'" onclick="toggleExtra()"></button></div>'+
-      (dd.extra ? '<div class="affix mt10"><input id="dd-rate" class="input num" type="number" min="0" placeholder="'+esc(t('de_rate_ph'))+'" value="'+esc(dd.rate)+'" oninput="dayDraft.rate=this.value"><em>'+perHour()+'</em></div>' : '');
+        '<button class="switch'+(dd.extra?' on':'')+'" role="switch" aria-label="'+esc(t('de_extra'))+'" aria-checked="'+dd.extra+'" onclick="toggleExtra()"></button></div>'+
+      (dd.extra ? '<div class="affix mt10"><input id="dd-rate" class="input num" type="number" min="0" placeholder="'+esc(t('de_rate_ph'))+'" value="'+esc(dd.rate)+'" oninput="dayDraft.rate=this.value"><em>'+perHour()+'</em></div>'+
+        '<div class="toggle-row mt10"><label class="lbl" for="dd-in-goal">'+t('de_in_goal')+'</label>'+
+        '<button id="dd-in-goal" class="switch'+(dd.inGoal?' on':'')+'" role="switch" aria-checked="'+dd.inGoal+'" onclick="toggleDayInGoal(this)"></button></div>' : '');
   return '<div class="sheet" role="dialog" aria-modal="true">'+
     '<div class="sheet-head"><div><div class="sheet-title">'+longDate(new Date(Y,Mo,dd.n))+'</div>'+
       '<div class="sheet-sub num">'+t('de_usual', resolvedHoursForDay(Y,Mo,dd.n))+'</div></div>'+
@@ -1197,6 +1218,11 @@ function setDayType(tp){
 function toggleExtra(){
   dayDraft.extra = !dayDraft.extra; dayDraft.err = ''; renderModal();
   if (dayDraft.extra){ const el=document.getElementById('dd-rate'); if (el) el.focus(); }
+}
+function toggleDayInGoal(button){
+  dayDraft.inGoal = !dayDraft.inGoal;
+  button.classList.toggle('on', dayDraft.inGoal);
+  button.setAttribute('aria-checked', String(dayDraft.inGoal));
 }
 function clearDayTime(){ dayDraft.time=''; dayDraft.err=''; renderModal(); const el=document.getElementById('dd-time'); if(el) el.focus(); }
 function fillShift(h){
@@ -1235,17 +1261,20 @@ function saveDay(){
   if (dd.type==='short' && !(shortH>0)) return dayError(t('err_short'));
   if (dd.extra && !(rate>0)) return dayError(t('err_rate'));
 
-  const before = JSON.stringify([workData[k], holidayAdj[k], overtimeRate[k]]);
+  const [prevTime, prevAdj, prevRate] = [workData[k], holidayAdj[k], overtimeRate[k]];
+  const inGoal = dd.extra && dd.inGoal ? true : undefined;
   if (time) workData[k]=time; else delete workData[k];
   if (dd.type==='holiday') holidayAdj[k]={type:'holiday'};
   else if (dd.type==='short') holidayAdj[k]={type:'shortened', hours:Math.abs(shortH)};
   else delete holidayAdj[k];
   if (dd.extra) overtimeRate[k]=rate; else delete overtimeRate[k];
-  const after = [workData[k], holidayAdj[k], overtimeRate[k]];
-  const prev = JSON.parse(before);
-  if (prev[0]!==after[0]) save('workData');
-  if (JSON.stringify(prev[1])!==JSON.stringify(after[1])) save('holidayAdj');
-  if (prev[2]!==after[2]) save('overtimeRate');
+  if (prevTime!==workData[k]) save('workData');
+  if (JSON.stringify(prevAdj)!==JSON.stringify(holidayAdj[k])) save('holidayAdj');
+  if (prevRate!==overtimeRate[k]) save('overtimeRate');
+  if (overtimeInGoal[k]!==inGoal){
+    if (inGoal) overtimeInGoal[k]=true; else delete overtimeInGoal[k];
+    save('overtimeInGoal');
+  }
   closeModal();
   render();
 }
@@ -1536,6 +1565,10 @@ async function importAllData(){
   try { all = JSON.parse(str); } catch(e){ all = null; }
   const keys = all && typeof all==='object' ? KEYS.filter(k=>k in all) : [];
   if (!keys.length || !(all.workData || all.workSettings)){ toast(t('toast_bad_file'), 'err'); return; }
+  if (keys.includes('overtimeRate') && !keys.includes('overtimeInGoal')){
+    all.overtimeInGoal = {};
+    keys.push('overtimeInGoal');
+  }
   askConfirm({ title:t('imp_title'), body:t('imp_body'), ok:t('imp_ok'), danger:true, onOk: async ()=>{
     try {
       for (const k of keys) await sSet(k, all[k]);

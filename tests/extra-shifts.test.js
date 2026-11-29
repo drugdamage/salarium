@@ -30,7 +30,10 @@ function app(state = {}) {
   context.window = context;
   vm.runInContext(translations, context, { filename: 'i18n.js' });
   vm.runInContext(script, context, { filename: 'index.html' });
-  const run = code => structuredClone(vm.runInContext(code, context));
+  const run = code => {
+    const result = vm.runInContext(code, context);
+    return result?.then ? result.then(structuredClone) : structuredClone(result);
+  };
   run(`Y = 2026; Mo = 10; LOAD = 'ok'; PAY = defaultPay();
     RATE = 220; TAX = 0.87;
     workSettings = { '2026-11': { shifts: 10, hoursPerShift: 10 } };`);
@@ -112,6 +115,75 @@ test('toggling an existing shift reclassifies its hours without changing the goa
   assert.equal(run(`${monthPay}.gross`), 1760);
 });
 
+test('including one extra shift changes only that month’s progress', () => {
+  const run = app({
+    workData: { '2026-10-31': '03:00:00', '2026-11-01': '04:15:30', '2026-11-02': '02:00:00', '2026-11-03': '08:00:00' },
+    overtimeRate: { '2026-10-31': 330, '2026-11-01': 440, '2026-11-02': 440 },
+    holidayAdj: { '2026-11-01': { type: 'shortened', hours: 6 } },
+  });
+  const before = run(monthPay);
+  const planner = run('renderPlanner()');
+  run("overtimeInGoal = { '2026-10-31': true, '2026-11-01': true }");
+  const actual = 12.25 + 30 / 3600;
+  assert.deepEqual(run(monthStatus), { target: 100, actual, remaining: 100 - actual });
+  assert.deepEqual(run(monthPay), before);
+  assert.equal(run('renderPlanner()'), planner);
+  assert.ok(run('renderWork()').includes(run("t('goal_of', hrsFmt(12.25 + 30 / 3600), hrsFmt(100))")));
+});
+
+test('the day switch saves and reloads independently of the shift rate', async () => {
+  const run = app(extraShift);
+  run(`var stored = { workData: {...workData}, overtimeRate: {...overtimeRate}, workSettings: {...workSettings} };
+    var writes = [];
+    sGetStrict = async key => stored[key] ?? null;
+    sSet = async (key, value) => { writes.push(key); stored[key] = {...value}; };
+    CONFIG_OK = true;
+    workEditUnlocked[mKey(Y, Mo)] = true;`);
+  await run('init()');
+  run('openDay(1)');
+  assert.match(run('renderDaySheet()'), /id="dd-in-goal"[^>]*aria-checked="false"/);
+  const toggle = `toggleDayInGoal({ classList: { toggle() {} }, setAttribute() {} })`;
+  run(toggle);
+  run('closeModal(); openDay(1)');
+  assert.equal(run('dayDraft.inGoal'), false);
+  run(`${toggle}; saveDay()`);
+  assert.deepEqual(run('writes'), ['overtimeInGoal']);
+  await run('init()');
+  run('openDay(1)');
+  assert.equal(run('dayDraft.rate'), '440');
+  assert.match(run('renderDaySheet()'), /id="dd-in-goal"[^>]*aria-checked="true"/);
+  assert.deepEqual(run(monthStatus), { target: 100, actual: 4, remaining: 96 });
+  run(`${toggle}; saveDay()`);
+  assert.deepEqual(run(monthStatus), { target: 100, actual: 0, remaining: 100 });
+  assert.deepEqual(run('stored.overtimeInGoal'), {});
+  assert.equal(run(`${monthPay}.gross`), 1760);
+});
+
+test('saving a day without the extra marker clears its goal preference', () => {
+  const run = app({ ...extraShift, overtimeInGoal: { '2026-11-01': true } });
+  run('save = () => {}; workEditUnlocked[mKey(Y, Mo)] = true; openDay(1); toggleExtra(); saveDay(); openDay(1);');
+  assert.doesNotMatch(run('renderDaySheet()'), /id="dd-in-goal"/);
+  assert.deepEqual(run('overtimeInGoal'), {});
+  run('toggleExtra()');
+  assert.match(run('renderDaySheet()'), /id="dd-in-goal"[^>]*aria-checked="false"/);
+});
+
+test('a quick second edit saves the latest choice after the in-flight write', async () => {
+  const run = app(extraShift);
+  run(`var requests = [], completeFirst;
+    sSet = (key, value) => {
+      requests.push({...value});
+      if (requests.length === 1) return new Promise(resolve => { completeFirst = resolve; });
+      return Promise.resolve();
+    };
+    workEditUnlocked[mKey(Y, Mo)] = true;
+    openDay(1); dayDraft.inGoal = true; saveDay();
+    openDay(1); dayDraft.inGoal = false; saveDay();`);
+  assert.deepEqual(run('requests'), [{ '2026-11-01': true }]);
+  await run('completeFirst(); Promise.resolve()');
+  assert.deepEqual(run('requests'), [{ '2026-11-01': true }, {}]);
+});
+
 test('monthly and payout summaries show the extra hours separately in every language', () => {
   const run = app(extraShift);
   for (const lang of run('LANGS.map(l => l.code)')) {
@@ -121,6 +193,9 @@ test('monthly and payout summaries show the extra hours separately in every lang
     assert.equal(run('renderWork()').split(label).length - 1, 2, lang);
     assert.ok(run('renderWork()').includes(run("t('goal_of', hrsFmt(0), hrsFmt(100))")), lang);
     assert.ok(run('renderWork()').includes(run("t('worked', hrsFmt(4))")), lang);
+    for (const key of ['de_in_goal', 'tip_in_goal', 'tip_outside_goal']) {
+      assert.equal(run(`Object.hasOwn(I18N[LANG], '${key}')`), true, `${lang}: ${key}`);
+    }
   }
 });
 
