@@ -4,6 +4,8 @@ A desktop app for tracking work hours and earnings, built with Electron and Supa
 
 Flexible pay schedules, monthly goals, shift planning, and tax estimates. Seven languages, custom currencies, and light/dark themes.
 
+Set the default hours per shift in the monthly goal. Open a date on the Work calendar and enter **Planned shift hours** to use a different duration for that shift. You can save the plan with **Time worked** empty. Those hours still count toward the monthly goal.
+
 ![Salarium](screenshots/work-tab.png)
 
 ## Install

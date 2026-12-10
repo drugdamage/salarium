@@ -224,3 +224,50 @@ test('the planner reserves all regular shifts in addition to extra days for ever
     assert.doesNotMatch(planner, /class="day[^"<>]*\bsug\b[^"<>]*" title="[^"]*Extra shift/, pattern);
   }
 });
+
+test('December daily plans reduce the goal while missed and partial shifts remain outstanding', () => {
+  const run = app({
+    workSettings: { '2026-12': { shifts: 22, hoursPerShift: 4 } },
+    workData: {
+      '2026-12-02': '00:58:00', '2026-12-03': '00:55:00', '2026-12-04': '04:00:00',
+      '2026-12-07': '04:06:00', '2026-12-08': '04:00:00',
+    },
+    holidayAdj: { '2026-12-31': { type: 'holiday' } },
+  });
+  const status = 'computeHoursStatusFor(2026, 11)';
+  run(`Mo = 11; save = () => {}; workEditUnlocked[mKey(Y, Mo)] = true;
+    for (const day of [10, 11, 14, 15, 16, 17, 18, 21, 22, 23, 24, 25, 28, 29, 30]) {
+      openDay(day); updateDayShiftHours('2'); saveDay();
+    }`);
+  assert.equal(run(status).target, 58);
+  assert.equal(Math.round(run(status).remaining * 60), 44 * 60 + 1);
+  assert.equal(run("workSettings['2026-12'].shifts"), 22);
+  assert.equal(run("Object.hasOwn(workData, '2026-12-10')"), false);
+  assert.match(run('renderPlanner()'), /<b class="num">58 h<\/b>/);
+  assert.equal((run('renderPlanner()').match(/class="day[^"]*\bsug\b/g) || []).length, 22);
+  run('openDay(18); fillShift(draftShiftHours()); saveDay()');
+  assert.equal(run("workData['2026-12-18']"), '02:00:00');
+  assert.equal(Math.round(run(status).remaining * 60), 42 * 60 + 1);
+});
+
+test('a date override saves independently and clearing it restores the monthly default', async () => {
+  const run = app();
+  run(`var stored = { workSettings: {...workSettings} };
+    var writes = [];
+    sGetStrict = async key => stored[key] ?? null;
+    sSet = async (key, value) => { writes.push(key); stored[key] = {...value}; };
+    CONFIG_OK = true; workEditUnlocked[mKey(Y, Mo)] = true;`);
+  await run('init()');
+  run("openDay(1); updateDayShiftHours('25'); saveDay()");
+  assert.deepEqual(run('writes'), []);
+  assert.equal(run('dayDraft.err'), run("t('err_shift_hours')"));
+  run("updateDayShiftHours('2.5'); saveDay()");
+  assert.deepEqual(run('writes'), ['shiftHoursByDate']);
+  await run('init()');
+  run('openDay(1)');
+  assert.equal(run('draftShiftHours()'), 2.5);
+  assert.equal(run(monthStatus).remaining, 92.5);
+  run("updateDayShiftHours(''); saveDay()");
+  assert.deepEqual(run('stored.shiftHoursByDate'), {});
+  assert.equal(run(monthStatus).remaining, 100);
+});

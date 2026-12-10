@@ -220,6 +220,7 @@ input[type=number]::-webkit-inner-spin-button,input[type=number]::-webkit-outer-
 .day .h{font-size:12px;font-weight:650;color:var(--accent-text);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
 .day .h.off{color:var(--red-text);}
 .day .h.sh{color:var(--amber-text);}
+.day .h.planned{color:var(--text3);}
 .day .mks{position:absolute;top:9px;right:9px;display:flex;gap:3px;}
 .day .mks i{width:7px;height:7px;border-radius:50%;}
 .legend{display:flex;flex-wrap:wrap;align-items:center;gap:6px 16px;margin-top:14px;padding-top:12px;border-top:1px solid var(--line);font-size:12px;color:var(--text2);}
@@ -373,6 +374,7 @@ input[type=number]::-webkit-inner-spin-button,input[type=number]::-webkit-outer-
 .time-big:focus{border-color:var(--accent);box-shadow:0 0 0 3px var(--accent-soft);background:var(--card);}
 .form-err{min-height:18px;font-size:12px;color:var(--red-text);text-align:center;margin-top:6px;}
 .quick{display:flex;justify-content:center;margin-top:2px;}
+.quick[hidden]{display:none;}
 .sep{height:1px;background:var(--line);margin:16px 0;}
 .note{font-size:12px;color:var(--text2);line-height:1.45;margin-top:8px;}
 .toggle-row{display:flex;align-items:center;justify-content:space-between;gap:14px;}
@@ -484,7 +486,7 @@ const now0 = new Date();
 let Y = now0.getFullYear(), Mo = now0.getMonth();
 let LOAD = CONFIG_OK ? 'loading' : 'config', LOAD_ERR = '';
 let RATE = 220, TAX = 0.87, CUR = 'RUB', PAY = null; /* set from payDays on load */
-let workData = {}, workSettings = {}, holidayAdj = {}, overtimeRate = {}, overtimeInGoal = {};
+let workData = {}, workSettings = {}, holidayAdj = {}, overtimeRate = {}, overtimeInGoal = {}, shiftHoursByDate = {};
 let scheduleHours = {weekdayFrom:'06:00', weekdayTo:'21:00', weekendFrom:'09:00', weekendTo:'18:00'}, dayHours = {};
 let workEditUnlocked = {}, breakDay = 'weekday';
 let dayDraft = null, confirmState = null, ddOpen = null;
@@ -492,7 +494,7 @@ let dayDraft = null, confirmState = null, ddOpen = null;
 /* Everything that is stored in Supabase, by key. */
 const PERSIST = {
   payRate:()=>RATE, payTax:()=>TAX, workData:()=>workData, workSettings:()=>workSettings,
-  holidayAdj:()=>holidayAdj, scheduleHours:()=>scheduleHours, dayHours:()=>dayHours,
+  holidayAdj:()=>holidayAdj, shiftHoursByDate:()=>shiftHoursByDate, scheduleHours:()=>scheduleHours, dayHours:()=>dayHours,
   overtimeRate:()=>overtimeRate, overtimeInGoal:()=>overtimeInGoal, lang:()=>LANG, currency:()=>CUR, payDays:()=>PAY,
 };
 const KEYS = Object.keys(PERSIST);
@@ -777,6 +779,10 @@ function holidayHourAdj(entry){
   if (entry.type==='shortened') return -(Number(entry.hours)||0);
   return 0; /* holiday: non-working marker, does not reduce the hours goal */
 }
+function readShiftHours(value){
+  const hours = Number(value);
+  return hours > 0 && hours <= 24 ? hours : null;
+}
 function calcRange(from, to){
   let h=0, extraH=0, gross=0;
   for (let dt=from; dt<=to; dt=addDays(dt,1)){
@@ -791,22 +797,27 @@ function computeHoursStatusFor(y,mo){
   const k = mKey(y,mo);
   const ws = workSettings[k] || {};
   const shifts=Number(ws.shifts)||0, perShift=Number(ws.hoursPerShift)||0;
-  let target = shifts*perShift;
+  let standardShifts = shifts, adjustedHours = 0;
   const d = dim(y,mo);
   let actual=0;
   for(let dd=1; dd<=d; dd++){
     const dk=keyFor(y,mo,dd);
     const extra = !!overtimeRate[dk];
     if (!extra || overtimeInGoal[dk] === true) actual += parseTime(workData[dk]);
-    if (!extra) target += holidayHourAdj(holidayAdj[dk]);
+    if (extra) continue;
+    const adj = holidayAdj[dk];
+    const override = adj?.type === 'holiday' ? null : readShiftHours(shiftHoursByDate[dk]);
+    const adjustment = holidayHourAdj(adj);
+    if (override !== null) standardShifts--;
+    adjustedHours += override === null ? adjustment : Math.max(0, override + adjustment);
   }
+  const target = Math.max(0, Math.max(0, standardShifts)*perShift + adjustedHours);
   return {target, actual, remaining: target-actual};
 }
 function canEditMonth(){ return !isPastMonth(Y,Mo) || !!workEditUnlocked[mKey(Y,Mo)]; }
 
 /* ══════════════ SCHEDULE SUGGESTION ══════════════ */
-/* Short days are working days by definition, so they're always in the schedule:
-   one the pattern missed takes the place of the nearest suggested day. */
+/* Explicit working dates take the place of the nearest suggested dates. */
 function generateScheduleSuggestion(y, mo, shiftsTarget, patternType, blocked, required){
   required = required || new Set();
   const days = new Set(patternSuggestion(y, mo, shiftsTarget, patternType, blocked || new Set(), required));
@@ -966,6 +977,7 @@ async function init(){
   dayHours = raw.dayHours || {};
   overtimeRate = raw.overtimeRate || {};
   overtimeInGoal = raw.overtimeInGoal || {};
+  shiftHoursByDate = raw.shiftHoursByDate || {};
 
   LOAD='ok'; render();
 }
@@ -1106,10 +1118,12 @@ function renderWork(){
   const grid = cells.map((n,i)=>{
     if (!n) return '<div class="day empty"></div>';
     const dk = wKey(n), time = workData[dk], adj = holidayAdj[dk], ot = overtimeRate[dk];
+    const shiftHours = !ot && adj?.type !== 'holiday' ? readShiftHours(shiftHoursByDate[dk]) : null;
     const cls = ['day', isTodayCell(n)?'today':'', time?'worked':'', adj&&adj.type==='holiday'?'hol':'', i%7===6?'sun':'', canEdit?'':'ro'].filter(Boolean).join(' ');
     const pm = payMarks[n];
     const marks = (adj ? '<i style="background:'+(adj.type==='holiday'?'var(--red)':'var(--amber)')+'"></i>' : '')+(ot ? '<i style="background:var(--purple)"></i>' : '')+(pm!==undefined ? '<i style="background:var(--green)"></i>' : '');
     const tips = [time ? hrsFmt(parseTime(time)) : resolvedHoursForDay(Y,Mo,n)];
+    if (shiftHours !== null) tips.push(t('de_shift_hours')+' · '+hrsFmt(shiftHours));
     if (adj) tips.push(adj.type==='holiday' ? t('tip_holiday') : t('tip_short', hrsFmt(Number(adj.hours)||0)));
     if (ot){
       tips.push(t('tip_extra', moneyExact(Number(ot))+'/'+t('h_unit')));
@@ -1119,7 +1133,8 @@ function renderWork(){
     return '<div class="'+cls+'"'+(canEdit?' onclick="openDay('+n+')"':'')+' title="'+esc(tips.join(' · '))+'">'+
       '<span class="n">'+n+'</span>'+(marks?'<span class="mks">'+marks+'</span>':'')+
       (time ? '<span class="h num">'+cellTime(time)+'</span>'
-        : adj ? (adj.type==='holiday' ? '<span class="h off">'+t('type_holiday')+'</span>' : '<span class="h sh num">−'+hrsFmt(Number(adj.hours)||0)+'</span>') : '')+'</div>';
+        : adj ? (adj.type==='holiday' ? '<span class="h off">'+t('type_holiday')+'</span>' : '<span class="h sh num">−'+hrsFmt(Number(adj.hours)||0)+'</span>')
+        : shiftHours !== null ? '<span class="h planned num">'+hrsFmt(shiftHours)+'</span>' : '')+'</div>';
   }).join('');
   const lockbar = isPast ? (canEdit
       ? '<div class="lockbar open">'+ICONS.unlock+t('lock_open')+'<button class="btn btn-sm btn-secondary" onclick="toggleWorkEdit()">'+t('lock')+'</button></div>'
@@ -1168,7 +1183,7 @@ function openDay(n){
   if (!canEditMonth()) return;
   const k = wKey(n), adj = holidayAdj[k];
   dayDraft = {
-    n, time: workData[k]||'',
+    n, time: workData[k]||'', shiftHours: String(readShiftHours(shiftHoursByDate[k]) ?? ''),
     type: adj ? (adj.type==='holiday' ? 'holiday' : 'short') : 'regular',
     short: adj && adj.type==='shortened' ? String(adj.hours) : '',
     extra: !!overtimeRate[k], rate: overtimeRate[k] ? String(overtimeRate[k]) : '',
@@ -1182,18 +1197,23 @@ function openDay(n){
 function renderDaySheet(){
   const dd = dayDraft, k = mKey(Y,Mo);
   const perShift = Number((workSettings[k]||{}).hoursPerShift)||0;
+  const shiftField = dd.extra ? '' :
+    '<label class="field"><span>'+t('de_shift_hours')+'</span><span class="affix">'+
+    '<input id="dd-shift-hours" class="input num" type="number" min="0" max="24" step="any" placeholder="'+esc(perShift||'')+'" value="'+esc(dd.shiftHours)+'" oninput="updateDayShiftHours(this.value)"><em>'+t('h_unit')+'</em></span></label>';
+  const fullShift = draftShiftHours();
   const seg = ['regular','holiday','short'].map(tp=>'<button class="'+(dd.type===tp?'on':'')+'" onclick="setDayType(\''+tp+'\')">'+t('type_'+tp)+'</button>').join('');
   const typeNote = dd.type==='short' ? '<div class="note">'+t('de_short_note')+'</div>'+
-      '<div class="affix mt10"><input id="dd-short" class="input num" type="number" min="0" step="0.5" placeholder="'+esc(t('de_short_ph'))+'" value="'+esc(dd.short)+'" oninput="dayDraft.short=this.value"><em>'+t('h_unit')+'</em></div>'
+      '<div class="affix mt10"><input id="dd-short" class="input num" type="number" min="0" step="0.5" placeholder="'+esc(t('de_short_ph'))+'" value="'+esc(dd.short)+'" oninput="dayDraft.short=this.value; updateDayShiftHours(dayDraft.shiftHours)"><em>'+t('h_unit')+'</em></div>'
     : '';
   /* A day off has no shift, so there's no time or extra rate to enter. */
   const body = dd.type==='holiday'
     ? '<div class="note">'+t('de_hol_note')+(dd.time || dd.extra ? ' <span class="warn">'+t('de_hol_drop')+'</span>' : '')+'</div>'
-    : typeNote+'<div class="sep"></div>'+
+    : shiftField+typeNote+'<div class="sep"></div>'+
       '<div class="lbl-row"><span class="lbl">'+t('de_time')+'</span>'+(dd.time?'<button class="btn-link" onclick="clearDayTime()">'+t('de_clear')+'</button>':'')+'</div>'+
       '<input id="dd-time" class="time-big" type="text" inputmode="numeric" placeholder="00:00:00" autocomplete="off" value="'+esc(dd.time)+'" oninput="onTimeInput(this)">'+
       '<div class="form-err" id="dd-err">'+esc(dd.err)+'</div>'+
-      (perShift>0 ? '<div class="quick"><button class="chip" onclick="fillShift('+perShift+')">'+ICONS.clock+t('de_fill', hrsFmt(perShift))+'</button></div>' : '')+
+      '<div class="quick" id="dd-quick"'+(fullShift>0?'':' hidden')+'><button type="button" class="chip" onclick="fillShift(draftShiftHours())">'+ICONS.clock+
+        '<span id="dd-fill-label">'+t('de_fill', hrsFmt(fullShift))+'</span></button></div>'+
       '<div class="sep"></div>'+
       '<div class="toggle-row"><div><div class="lbl">'+t('de_extra')+'</div><div class="note">'+t('de_extra_note')+'</div></div>'+
         '<button class="switch'+(dd.extra?' on':'')+'" role="switch" aria-label="'+esc(t('de_extra'))+'" aria-checked="'+dd.extra+'" onclick="toggleExtra()"></button></div>'+
@@ -1211,6 +1231,18 @@ function renderDaySheet(){
       '<button class="btn btn-primary" onclick="saveDay()">'+t('btn_save')+'</button></div>'+
     '</div>';
 }
+function draftShiftHours(){
+  const base = Number(workSettings[mKey(Y,Mo)]?.hoursPerShift)||0;
+  if (dayDraft.extra) return base;
+  const hours = readShiftHours(dayDraft.shiftHours) ?? base;
+  return Math.max(0, hours - (dayDraft.type==='short' ? Number(dayDraft.short)||0 : 0));
+}
+function updateDayShiftHours(value){
+  dayDraft.shiftHours = value;
+  const hours = draftShiftHours();
+  document.getElementById('dd-quick').hidden = hours <= 0;
+  document.getElementById('dd-fill-label').textContent = t('de_fill', hrsFmt(hours));
+}
 function setDayType(tp){
   dayDraft.type = tp; dayDraft.err = ''; renderModal();
   const el = document.getElementById(tp==='short' ? 'dd-short' : 'dd-time'); if (el) el.focus();
@@ -1226,7 +1258,7 @@ function toggleDayInGoal(button){
 }
 function clearDayTime(){ dayDraft.time=''; dayDraft.err=''; renderModal(); const el=document.getElementById('dd-time'); if(el) el.focus(); }
 function fillShift(h){
-  const hh=Math.floor(h), mm=Math.round((h-hh)*60);
+  const minutes=Math.round(h*60), hh=Math.floor(minutes/60), mm=minutes%60;
   dayDraft.time = String(hh).padStart(2,'0')+':'+String(mm).padStart(2,'0')+':00';
   dayDraft.err=''; renderModal();
 }
@@ -1261,6 +1293,16 @@ function saveDay(){
   if (dd.type==='short' && !(shortH>0)) return dayError(t('err_short'));
   if (dd.extra && !(rate>0)) return dayError(t('err_rate'));
 
+  const shiftHours = dd.type==='holiday' || dd.extra ? null : readShiftHours(dd.shiftHours);
+  if (dd.type!=='holiday' && !dd.extra &&
+      ((dd.shiftHours!=='' && shiftHours===null) || document.getElementById('dd-shift-hours')?.validity?.badInput)){
+    return dayError(t('err_shift_hours'));
+  }
+
+  if ((shiftHoursByDate[k] ?? null)!==shiftHours){
+    if (shiftHours===null) delete shiftHoursByDate[k]; else shiftHoursByDate[k]=shiftHours;
+    save('shiftHoursByDate');
+  }
   const [prevTime, prevAdj, prevRate] = [workData[k], holidayAdj[k], overtimeRate[k]];
   const inGoal = dd.extra && dd.inGoal ? true : undefined;
   if (time) workData[k]=time; else delete workData[k];
@@ -1365,14 +1407,18 @@ function renderPlanner(){
   const ws = workSettings[k] || {};
   const perShift = Number(ws.hoursPerShift)||0;
   const schedType = (ws.scheduleType==='custom' ? 'flex' : ws.scheduleType) || '5/2';
-  const blocked = new Set(), short = {};
+  const blocked = new Set(), required = new Set(), short = {};
   for (let dd=1; dd<=d; dd++){
     const dk=keyFor(Y,Mo,dd), adj=holidayAdj[dk];
     if (overtimeRate[dk] || (adj && adj.type==='holiday')) blocked.add(dd);
-    else if (adj) short[dd] = Number(adj.hours)||0;
+    else {
+      if (adj) short[dd] = Number(adj.hours)||0;
+      if (adj || readShiftHours(shiftHoursByDate[dk]) !== null) required.add(dd);
+    }
   }
-  const suggested = new Set(generateScheduleSuggestion(Y, Mo, ws.shifts, schedType, blocked, new Set(Object.keys(short).map(Number))));
-  const plannedH = [...suggested].reduce((sum,n)=>sum+Math.max(0, perShift-(short[n]||0)), 0);
+  const suggested = new Set(generateScheduleSuggestion(Y, Mo, ws.shifts, schedType, blocked, required));
+  const plannedHours = n => readShiftHours(shiftHoursByDate[wKey(n)]) ?? perShift;
+  const plannedH = [...suggested].reduce((sum,n)=>sum+Math.max(0, plannedHours(n)-(short[n]||0)), 0);
 
   const pats = [['5/2','5/2','pat_52'],['2/2','2/2','pat_22'],['7/0','7/0','pat_70'],['flex',t('flex'),'pat_flex']];
   const patterns = '<div class="patterns">'+pats.map(p=>'<button class="pattern'+(schedType===p[0]?' on':'')+'" onclick="setScheduleType(\''+p[0]+'\')"><b>'+p[1]+'</b><small>'+t(p[2])+'</small></button>').join('')+'</div>';
@@ -1389,11 +1435,12 @@ function renderPlanner(){
       const adj = holidayAdj[wKey(n)], ot = overtimeRate[wKey(n)];
       const hol = adj && adj.type==='holiday';
       const cls = ['day', isTodayCell(n)?'today':'', suggested.has(n)&&!hol?'sug':'', hol?'hol':'', i%7===6?'sun':''].filter(Boolean).join(' ');
-      const tip = hol ? t('tip_holiday') : resolvedHoursForDay(Y,Mo,n)+(ot ? ' · '+t('tip_extra', moneyExact(Number(ot))+'/'+t('h_unit')) : n in short ? ' · '+t('tip_short', hrsFmt(short[n])) : '');
+      const tip = hol ? t('tip_holiday') : resolvedHoursForDay(Y,Mo,n)+(ot ? ' · '+t('tip_extra', moneyExact(Number(ot))+'/'+t('h_unit')) : n in short ? ' · '+t('tip_short', hrsFmt(short[n])) : '')+
+        (!hol && !ot && readShiftHours(shiftHoursByDate[wKey(n)]) !== null ? ' · '+t('de_shift_hours')+' · '+hrsFmt(plannedHours(n)) : '');
       return '<div class="'+cls+'" title="'+esc(tip)+'"><span class="n">'+n+'</span>'+(ot?'<span class="ed"></span>':n in short?'<span class="sd"></span>':'')+(workData[wKey(n)]?'<span class="wd"></span>':'')+'</div>';
     }).join('');
     body = '<div class="pl-stats"><div><b class="num">'+suggested.size+'</b>'+t('f_shifts')+'</div>'+
-      (perShift>0 ? '<div><b class="num">'+hrsFmt(plannedH)+'</b>'+t('pl_hours_total')+'</div>' : '')+'</div>'+
+      (plannedH>0 || perShift>0 ? '<div><b class="num">'+hrsFmt(plannedH)+'</b>'+t('pl_hours_total')+'</div>' : '')+'</div>'+
       '<div class="cal-head">'+head+'</div><div class="cal compact">'+grid+'</div>'+
       '<div class="pl-note"><span class="sw"></span><span>'+t('pl_note')+'</span></div>';
   }
@@ -1568,6 +1615,10 @@ async function importAllData(){
   if (keys.includes('overtimeRate') && !keys.includes('overtimeInGoal')){
     all.overtimeInGoal = {};
     keys.push('overtimeInGoal');
+  }
+  if (keys.includes('workSettings') && !keys.includes('shiftHoursByDate')){
+    all.shiftHoursByDate = {};
+    keys.push('shiftHoursByDate');
   }
   askConfirm({ title:t('imp_title'), body:t('imp_body'), ok:t('imp_ok'), danger:true, onOk: async ()=>{
     try {

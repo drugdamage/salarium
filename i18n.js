@@ -61,6 +61,7 @@ window.I18N = {
     lg_holiday: 'Day off', lg_short: 'Short day', lg_extra: 'Extra shift', lg_payday: 'Payday', tip_payday: 'Payday: {0}', cal_hint: 'Click a day to log hours',
 
     de_usual: 'Usual hours {0}', de_time: 'Time worked', de_clear: 'Clear', de_fill: 'Full shift · {0}',
+    de_shift_hours: 'Planned shift hours', err_shift_hours: 'Enter a shift length greater than 0 and up to 24 hours.',
     de_type: 'Day type', type_regular: 'Regular', type_holiday: 'Day off', type_short: 'Short day',
     de_hol_note: 'No shift this day. The planner skips it and your goal doesn’t change.',
     de_hol_drop: 'The time logged for this day will be removed.',
@@ -155,6 +156,7 @@ window.I18N = {
     lg_holiday: 'Выходной', lg_short: 'Сокращённый', lg_extra: 'Доп. смена', lg_payday: 'День выплаты', tip_payday: 'Выплата: {0}', cal_hint: 'Нажмите на день, чтобы внести часы',
 
     de_usual: 'Обычное время {0}', de_time: 'Отработано', de_clear: 'Очистить', de_fill: 'Полная смена · {0}',
+    de_shift_hours: 'Норма смены', err_shift_hours: 'Введите длительность смены больше 0 и до 24 часов.',
     de_type: 'Тип дня', type_regular: 'Обычный', type_holiday: 'Выходной', type_short: 'Сокращённый',
     de_hol_note: 'Смены в этот день не будет. График его пропускает, цель не меняется.',
     de_hol_drop: 'Внесённое за этот день время будет удалено.',
@@ -249,6 +251,7 @@ window.I18N = {
     lg_holiday: 'Freier Tag', lg_short: 'Kurzer Tag', lg_extra: 'Zusatzschicht', lg_payday: 'Zahltag', tip_payday: 'Zahltag: {0}', cal_hint: 'Klicke auf einen Tag, um Stunden einzutragen',
 
     de_usual: 'Übliche Zeit {0}', de_time: 'Arbeitszeit', de_clear: 'Leeren', de_fill: 'Volle Schicht · {0}',
+    de_shift_hours: 'Geplante Schichtstunden', err_shift_hours: 'Gib eine Schichtdauer von mehr als 0 bis maximal 24 Stunden ein.',
     de_type: 'Art des Tages', type_regular: 'Normal', type_holiday: 'Frei', type_short: 'Kurzer Tag',
     de_hol_note: 'An diesem Tag gibt es keine Schicht. Der Planer überspringt ihn, dein Ziel bleibt gleich.',
     de_hol_drop: 'Die für diesen Tag erfasste Zeit wird entfernt.',
@@ -343,6 +346,7 @@ window.I18N = {
     lg_holiday: 'Día libre', lg_short: 'Jornada corta', lg_extra: 'Turno extra', lg_payday: 'Día de pago', tip_payday: 'Día de pago: {0}', cal_hint: 'Haz clic en un día para registrar horas',
 
     de_usual: 'Horario habitual {0}', de_time: 'Tiempo trabajado', de_clear: 'Borrar', de_fill: 'Turno completo · {0}',
+    de_shift_hours: 'Horas previstas del turno', err_shift_hours: 'Introduce una duración de turno mayor que 0 y de hasta 24 horas.',
     de_type: 'Tipo de día', type_regular: 'Normal', type_holiday: 'Libre', type_short: 'Jornada corta',
     de_hol_note: 'Ese día no hay turno. El planificador lo omite y tu objetivo no cambia.',
     de_hol_drop: 'Se borrará el tiempo registrado para este día.',
@@ -437,6 +441,7 @@ window.I18N = {
     lg_holiday: 'Jour de repos', lg_short: 'Journée courte', lg_extra: 'Poste en plus', lg_payday: 'Jour de paie', tip_payday: 'Jour de paie : {0}', cal_hint: 'Cliquez sur un jour pour saisir vos heures',
 
     de_usual: 'Horaires habituels {0}', de_time: 'Temps travaillé', de_clear: 'Effacer', de_fill: 'Poste complet · {0}',
+    de_shift_hours: 'Durée prévue du poste', err_shift_hours: 'Saisissez une durée de poste supérieure à 0 et inférieure ou égale à 24 heures.',
     de_type: 'Type de jour', type_regular: 'Normal', type_holiday: 'Repos', type_short: 'Journée courte',
     de_hol_note: 'Pas de poste ce jour-là. Le planning l’ignore et votre objectif ne change pas.',
     de_hol_drop: 'Le temps saisi pour ce jour sera supprimé.',
@@ -530,6 +535,7 @@ window.I18N = {
     lg_holiday: '休息日', lg_short: '缩短日', lg_extra: '加班', lg_payday: '发薪日', tip_payday: '发薪日：{0}', cal_hint: '点击日期记录工时',
 
     de_usual: '常规时间 {0}', de_time: '工作时间', de_clear: '清除', de_fill: '整班 · {0}',
+    de_shift_hours: '计划班次时长', err_shift_hours: '请输入大于 0 且不超过 24 小时的班次时长。',
     de_type: '日期类型', type_regular: '正常', type_holiday: '休息日', type_short: '缩短日',
     de_hol_note: '这天没有班次。排班时会跳过，目标不变。',
     de_hol_drop: '这天已记录的时间将被删除。',
@@ -624,6 +630,7 @@ window.I18N = {
     lg_holiday: '休日', lg_short: '短縮日', lg_extra: '追加シフト', lg_payday: '給料日', tip_payday: '給料日：{0}', cal_hint: '日付をクリックして時間を記録',
 
     de_usual: '通常の時間 {0}', de_time: '勤務時間', de_clear: 'クリア', de_fill: 'フルシフト · {0}',
+    de_shift_hours: '予定の勤務時間', err_shift_hours: '勤務時間は 0 より大きく 24 時間以下で入力してください。',
     de_type: '日の種類', type_regular: '通常', type_holiday: '休日', type_short: '短縮日',
     de_hol_note: 'この日はシフトがありません。シフト計画では除外され、目標も変わりません。',
     de_hol_drop: 'この日に記録した時間は削除されます。',
